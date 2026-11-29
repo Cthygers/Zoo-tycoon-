@@ -11,6 +11,7 @@ import { showBackups } from './backups';
 import { avatarEl, busyBox, confirmBox, notice } from './dialog';
 import { askGrownup } from './grownup';
 import { profileMeta } from './menuModel';
+import { DEVICE_ONLY } from '../../net/config';
 import { signInSheet } from './signin';
 
 /** sessionStorage flag: "Switch player" wants "Who's playing?" in the menu even with one player. */
@@ -18,6 +19,7 @@ export const PICKER_FLAG_KEY = 'wildhaven-open-picker';
 
 export const MATCH_CLOCK_NOTE = 'The match clock keeps running while you are away.';
 export const SIGNIN_PITCH = 'Sign in with Google to keep your zoos safe online and play Versus with friends.';
+export const DEVICE_PITCH = 'Go online to keep your zoos safe and play Versus with friends.';
 export const REAUTH_MISMATCH = "That's a different Google account. Use the one you signed in with.";
 
 /** Players whose zoo is not online yet ("Mia: Day 14, Ben: Day 3"). */
@@ -106,10 +108,10 @@ export class AccountSettings {
       el('div', 'wh-setting', [el('div', 'wh-setting-t', [el('b', { text: title }), typeof sub === 'string' ? el('span', { text: sub }) : sub]), ctrl]);
     const sect = el('div', { class: 'wh-ac-sect', attrs: { 'data-wh-ac': 'settings' } });
     if (auth.kind === 'guest' || auth.kind === 'signing-in' || auth.kind === 'disabled') {
-      sect.append(row('Save online', SIGNIN_PITCH, button('wh-btn-primary', 'cloud', 'Sign in with Google', () => void this.signIn())));
+      sect.append(row('Save online', DEVICE_ONLY ? DEVICE_PITCH : SIGNIN_PITCH, button('wh-btn-primary', 'cloud', DEVICE_ONLY ? 'Play online' : 'Sign in with Google', () => void this.signIn())));
       return sect;
     }
-    const email = auth.email ?? 'your Google account';
+    const email = auth.email ?? (DEVICE_ONLY ? 'this phone' : 'your Google account');
     const who = el('span', {}, [
       player.profileId ? avatarEl(player.avatar, 28, 'wh-ac-inline-av') : null,
       document.createTextNode(`Player: ${player.name ?? 'Guest'}`),

@@ -71,6 +71,8 @@ export interface PhoneOptions {
   hwId?: string | null;
   skewMs?: number;
   platform?: 'android' | 'web';
+  /** Offer device sign-in (no Google) when the phone's Google sign-in is unavailable. */
+  deviceSignIn?: boolean;
 }
 
 /** A phone talking to `fake`. Call `await phone.cloud.init()` (or `bootPhone`). */
@@ -105,6 +107,7 @@ export function makePhone(fake: FakeCloud, o: PhoneOptions): Phone {
     api: (token) => (client = fake.api({ token })),
     random: () => 0.5,
     listenOnline: false,
+    deviceSignIn: o.deviceSignIn ?? false,
   });
   return phone;
 }

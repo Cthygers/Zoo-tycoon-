@@ -80,7 +80,7 @@ describe('limits', () => {
 describe('every /v1 route without a session → 401', () => {
   it('walks the route table', async () => {
     const table = t.app.routeTable;
-    const open = new Set(['GET /healthz', 'GET /v1/config', 'POST /v1/auth/nonce', 'POST /v1/auth/google', 'GET /privacy', 'GET /account/delete']);
+    const open = new Set(['GET /healthz', 'GET /v1/config', 'POST /v1/auth/nonce', 'POST /v1/auth/google', 'POST /v1/auth/device', 'GET /privacy', 'GET /account/delete']);
     const expected = [
       'POST /v1/auth/signout', 'GET /v1/account', 'DELETE /v1/account', 'GET /v1/profiles', 'POST /v1/profiles', 'PATCH /v1/profiles/:pid',
       'DELETE /v1/profiles/:pid', 'POST /v1/profiles/:pid/restore', 'GET /v1/profiles/:pid/saves/main', 'GET /v1/profiles/:pid/saves/main/data',
@@ -89,13 +89,15 @@ describe('every /v1 route without a session → 401', () => {
       'GET /v1/versus/matches/:id', 'POST /v1/versus/matches/:id/snapshots', 'GET /v1/versus/matches/:id/series',
       'POST /v1/versus/matches/:id/finish', 'POST /v1/versus/matches/:id/forfeit', 'POST /v1/versus/matches/:id/cancel',
       'POST /v1/versus/matches/:id/rematch',
+      'GET /v1/profiles/:pid/sharing', 'PUT /v1/profiles/:pid/sharing', 'GET /v1/profiles/:pid/zoos', 'GET /v1/profiles/:pid/zoos/:shareId',
+      'PUT /v1/versus/matches/:id/zoo', 'GET /v1/versus/matches/:id/zoo',
     ];
     const all = table.map((r) => `${r.method} ${r.url}`);
     expect(new Set(all)).toEqual(new Set([...expected, ...open]));
     for (const r of table) {
       const key = `${r.method} ${r.url}`;
       if (open.has(key)) continue;
-      const url = r.url.replace(':pid', 'AAAAAAAAAAAAAAAAAAAAAA').replace(':id', 'BBBBBBBBBBBBBBBBBBBBBB').replace(':code', 'ABCDEF');
+      const url = r.url.replace(':pid', 'AAAAAAAAAAAAAAAAAAAAAA').replace(':id', 'BBBBBBBBBBBBBBBBBBBBBB').replace(':code', 'ABCDEF').replace(':shareId', 'CCCCCCCCCCCCCCCCCCCCCC');
       for (const auth of [undefined, 'Bearer whs_' + 'x'.repeat(43), 'Bearer nonsense']) {
         const res = await t.app.inject({ method: r.method as 'GET', url, headers: { 'content-type': 'application/json', ...(auth ? { authorization: auth } : {}) }, ...(r.method !== 'GET' ? { payload: '{}' } : {}) });
         expect(res.statusCode, `${key} ${auth ?? '(none)'}`).toBe(401);

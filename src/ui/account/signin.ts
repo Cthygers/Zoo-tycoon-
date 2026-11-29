@@ -3,6 +3,7 @@
 import type { CloudHandle, SignInOutcome } from '../../core/cloud-types';
 import { el } from '../dom';
 import { openModal } from './dialog';
+import { DEVICE_ONLY } from '../../net/config';
 
 export const SIGNIN_TITLE = 'Save your zoos online';
 export const SIGNIN_TEXT = 'Save your zoos online and play Versus with friends. A grown-up signs in once, then everyone picks their own player.';
@@ -62,10 +63,10 @@ export function signInSheet(root: HTMLElement, cloud: Pick<CloudHandle, 'auth'>,
     err.textContent = signInErrorText(out) ?? '';
   };
   const notNow = el('button', { class: 'wh-btn wh-btn-ghost', text: 'Not now', attrs: { type: 'button' }, onClick: () => !running && m.close(null) });
-  const google = el('button', { class: 'wh-btn wh-btn-primary', attrs: { type: 'button' }, onClick: () => void go() }, [
-    el('span', { class: 'wh-ac-g', html: GOOGLE_G }),
-    el('span', { class: 'wh-btn-label', text: 'Continue with Google' }),
-  ]);
+  // A device-sign-in build (no Google client): one plain "Play online" button, no Google mark.
+  const google = el('button', { class: 'wh-btn wh-btn-primary', attrs: { type: 'button' }, onClick: () => void go() }, DEVICE_ONLY
+    ? [el('span', { class: 'wh-btn-label', text: 'Play online' })]
+    : [el('span', { class: 'wh-ac-g', html: GOOGLE_G }), el('span', { class: 'wh-btn-label', text: 'Continue with Google' })]);
   const btns = [notNow, google];
   m.box.append(el('div', 'wh-dialog-btns', btns));
   google.focus({ preventScroll: true });

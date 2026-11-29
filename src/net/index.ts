@@ -5,7 +5,7 @@
 import type { CloudHandle, CloudStatus, DeviceProvider, GoogleSignIn } from '../core/cloud-types';
 import type { CloudApi } from './cloudApi';
 import { HttpCloudApi } from './cloudApi';
-import { API_BASE } from './config';
+import { API_BASE, DEVICE_SIGNIN } from './config';
 import { bindDevice, readDeviceRecord } from './device';
 import { ApiFailure, type KeepaliveSent } from './http';
 import { AuthManagerImpl } from './auth';
@@ -15,6 +15,7 @@ import { createStore, deriveStatus, sameJson } from './status';
 import { LocalStoreImpl } from './storage';
 import { SyncEngineImpl } from './sync';
 import { VersusApiImpl } from './versusApi';
+import { VisitsApiImpl } from './visits';
 
 export { createDeviceProvider } from './device';
 export { createGoogleSignIn } from './google';
@@ -39,6 +40,8 @@ export interface CreateCloudOptions {
   random?: () => number;
   /** Listen to window 'online' (default: when a window exists). */
   listenOnline?: boolean;
+  /** Offer device sign-in (no Google); default VITE_DEVICE_SIGNIN. */
+  deviceSignIn?: boolean;
 }
 
 /** The handle's extra members for main.ts, e2e and tests (all optional to use). */
@@ -49,6 +52,7 @@ export interface CloudHandleImpl extends CloudHandle {
   readonly sync: SyncEngineImpl;
   readonly versus: VersusApiImpl;
   readonly outbox: OutboxManager;
+  readonly visits: VisitsApiImpl;
   /** This install's device id and name (after init). */
   device(): { id: string; name: string; platform: 'android' | 'web' };
   /** Stop timers and listeners (tests). */
@@ -136,6 +140,7 @@ export function createCloud(opts: CreateCloudOptions): CloudHandleImpl {
     now,
     device: () => dev,
     appVersion: opts.appVersion,
+    deviceSignIn: opts.deviceSignIn ?? DEVICE_SIGNIN,
     onSignedIn: () => {
       sync.resetBackoff();
       outbox.resetBackoff();
@@ -185,6 +190,7 @@ export function createCloud(opts: CreateCloudOptions): CloudHandleImpl {
   });
 
   const versus = new VersusApiImpl({ enabled, api, auth, local, outbox });
+  const visits = new VisitsApiImpl({ enabled, api, auth, storage });
   const unsubAuth = auth.state.subscribe(() => recompute());
 
   // Settings › Sync now also flushes the versus outboxes
@@ -205,6 +211,7 @@ export function createCloud(opts: CreateCloudOptions): CloudHandleImpl {
     sync,
     versus,
     outbox,
+    visits,
     device: () => dev,
     async init() {
       if (enabled) {

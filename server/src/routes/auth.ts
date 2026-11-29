@@ -12,7 +12,8 @@ import { listForAccount } from '../db/profiles.js';
 import { createSession, revokeSession, sessionByToken } from '../db/sessions.js';
 import { ApiError } from '../errors.js';
 import { securityEvent } from '../log.js';
-import { EmptyBody, GoogleSignInSchema, parse } from '../validate.js';
+import { DeviceSignInSchema, EmptyBody, GoogleSignInSchema, parse } from '../validate.js';
+import { sha256Hex } from '../ids.js';
 import { send } from './common.js';
 import type { FastifyRequest } from 'fastify';
 
@@ -37,6 +38,13 @@ export async function verifyGoogle(ctx: Ctx, req: FastifyRequest, idToken: strin
 export interface AuthLimiters {
   nonce: Limiter[];
   google: Limiter[];
+  /** Per-IP limits of the device sign-in (defaults to the Google ones). */
+  device?: Limiter[];
+}
+
+/** The accounts.google_sub of a device account: never a Google `sub` (those are digits only). */
+export function deviceSub(secret: string): string {
+  return 'device:' + sha256Hex(Buffer.from(secret, 'utf8'));
 }
 
 export function registerAuth(app: FastifyInstance, ctx: Ctx, lim: AuthLimiters): void {
@@ -62,6 +70,34 @@ export function registerAuth(app: FastifyInstance, ctx: Ctx, lim: AuthLimiters):
       const res: Omit<SignInResponse, 'serverTime'> = {
         session: { token, expiresAt: session.expires_at },
         account: { id: account.id, email: account.email, createdAt: account.created_at },
+        isNew,
+        profiles: lists.profiles,
+        removed: lists.removed,
+        config: publicConfig(ctx.config),
+      };
+      return { res, accountId: account.id };
+    });
+    req.auth = { accountId: out.accountId, sessionId: '', deviceId: body.device.id, deviceName: body.device.name, appVersion: body.device.appVersion };
+    return send(ctx, reply, 200, out.res);
+  });
+
+  // Device sign-in (no Google): the install's secret is the account. Off unless ALLOW_DEVICE_SIGNIN=1.
+  app.post('/v1/auth/device', { onRequest: lim.device ?? lim.google }, async (req, reply) => {
+    if (!ctx.config.allowDeviceSignin) throw new ApiError('not_found', 404, 'Not found.');
+    const body = parse(DeviceSignInSchema, req.body);
+    if (ctx.config.allowedEmails.length > 0) {
+      // an e-mail allowlist can't hold for accounts without an e-mail
+      securityEvent(req.log, 'not_allowed');
+      throw new ApiError('not_allowed', 403);
+    }
+    const out = ctx.db.tx(() => {
+      const now = ctx.clock.now();
+      const { account, isNew } = upsertAccount(ctx.db, deviceSub(body.secret), null, now);
+      const { token, session } = createSession(ctx.db, account.id, body.device, now);
+      const lists = listForAccount(ctx.db, account.id, body.device.id, now);
+      const res: Omit<SignInResponse, 'serverTime'> = {
+        session: { token, expiresAt: session.expires_at },
+        account: { id: account.id, email: null, createdAt: account.created_at },
         isNew,
         profiles: lists.profiles,
         removed: lists.removed,

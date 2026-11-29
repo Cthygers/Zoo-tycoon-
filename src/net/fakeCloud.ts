@@ -11,6 +11,7 @@ import type {
   ProfileOnlyBody, ProfilePrefs, ProfileResponse, ProfilesResponse, PushedRef, PutSaveBody, PutSaveResponse, RemovedProfileDto,
   RemoveProfileResponse, SaveDataResponse, SaveHead, SaveMeta, SaveRef, SeatDto, SeriesResponse, SeriesRow, SignInResponse,
   SnapshotsBody, SnapshotsResponse, StashBody, StashReason, StashResponse, VersusLength, VersusParts, VersusSnapshot,
+  DeleteDeviceAccountBody, DeviceSignInBody, MatchZooBody, MatchZooPutResponse, SharingResponse, VisitListResponse, VisitZooDto, VisitZooResponse,
 } from '../../shared/api-types';
 import { FINAL_SAVE_MAX_GZ_BYTES, LEASE_SECONDS_DEFAULT, MAX_PROFILES_DEFAULT, SAVE_MAX_GZ_BYTES, SOFT_DELETE_DAYS } from '../../shared/limits';
 import { checkName, nameKey } from '../../shared/names';
@@ -32,9 +33,10 @@ export type FakeOp =
   | 'profiles' | 'createProfile' | 'patchProfile' | 'removeProfile' | 'restoreProfile'
   | 'getHead' | 'getData' | 'putSave' | 'lease' | 'stash'
   | 'createMatch' | 'previewCode' | 'joinMatch' | 'listMatches' | 'getMatch' | 'postSnapshots' | 'series' | 'finish'
-  | 'forfeit' | 'cancel' | 'rematch';
+  | 'forfeit' | 'cancel' | 'rematch'
+  | 'signInDevice' | 'getSharing' | 'setSharing' | 'listZoos' | 'openZoo' | 'putMatchZoo' | 'getMatchZoo';
 
-const LARGE_OPS = new Set<FakeOp>(['getData', 'putSave', 'stash', 'finish', 'deleteAccount']);
+const LARGE_OPS = new Set<FakeOp>(['getData', 'putSave', 'stash', 'finish', 'deleteAccount', 'openZoo', 'putMatchZoo', 'getMatchZoo']);
 
 export type FakeFailure = 'network' | 'timeout' | { status: number; code: FailureCode; details?: Record<string, unknown>; retryAfterMs?: number };
 
@@ -399,6 +401,103 @@ export class FakeCloud {
       config: this.h_config(),
     };
   }
+  /** @internal Device sign-in: the account is the secret (the fake keeps it as the `sub`). */
+  h_signInDevice(body: DeviceSignInBody): Omit<SignInResponse, 'serverTime'> {
+    if (!/^[A-Za-z0-9_-]{43,128}$/.test(body.secret)) throw fail(422, 'invalid');
+    if (this.opts.allowedEmails.length > 0) throw fail(403, 'not_allowed');
+    const { account, isNew } = this.upsertAccount(`device:${sha256HexSync(new TextEncoder().encode(body.secret))}`, null);
+    const s = this.newSession(account.id, body.device);
+    return {
+      session: { token: s.token, expiresAt: s.expiresAt },
+      account: { id: account.id, email: null, createdAt: account.createdAt },
+      isNew,
+      ...this.lists(account.id, s.deviceId),
+      config: this.h_config(),
+    };
+  }
+
+  // ================================================================ zoo visits (docs/ZOO_VISITS.md)
+  private shares = new Map<string, string>(); // profile id → share id
+  private peeks = new Map<string, { data: string; at: number }>(); // `${matchId}:${seat}` → match zoo
+  /** @internal */
+  h_getSharing(token: string | null, pid: string): Omit<SharingResponse, 'serverTime'> {
+    const p = this.ownProfile(this.session(token), pid, { activeOnly: true });
+    return { sharing: this.shares.has(p.id) };
+  }
+  /** @internal */
+  h_setSharing(token: string | null, pid: string, on: boolean): Omit<SharingResponse, 'serverTime'> {
+    const p = this.ownProfile(this.session(token), pid, { activeOnly: true });
+    if (on && !this.shares.has(p.id)) this.shares.set(p.id, randomId());
+    if (!on) {
+      this.shares.delete(p.id);
+      for (const m of this.state.matches) for (const seat of m.seats) if (seat.profileId === p.id) this.peeks.delete(`${m.id}:${seat.seat}`);
+    }
+    return { sharing: this.shares.has(p.id) };
+  }
+  private visible(viewer: FProfile): { p: FProfile; via: VisitZooDto['via'] }[] {
+    const ok = (p: FProfile | undefined): p is FProfile => !!p && p.deletedAt === null && this.shares.has(p.id);
+    const family = this.state.profiles.filter((p) => p.accountId === viewer.accountId && p.id !== viewer.id && ok(p));
+    const seen = new Set<string>();
+    const versus: FProfile[] = [];
+    for (const m of this.state.matches) {
+      if (m.status !== 'active' && m.status !== 'finished') continue;
+      if (!m.seats.some((x) => x.profileId === viewer.id)) continue;
+      for (const x of m.seats) {
+        const p = this.state.profiles.find((q) => q.id === x.profileId);
+        if (ok(p) && p.accountId !== viewer.accountId && !seen.has(p.id)) {
+          seen.add(p.id);
+          versus.push(p);
+        }
+      }
+    }
+    return [...family.map((p) => ({ p, via: 'family' as const })), ...versus.map((p) => ({ p, via: 'versus' as const }))];
+  }
+  private headOf(pid: string): FRevision | undefined {
+    const s = this.saveOf(pid);
+    return s && s.head ? this.revOf(s, s.head) : undefined;
+  }
+  /** @internal */
+  h_listZoos(token: string | null, pid: string): Omit<VisitListResponse, 'serverTime'> {
+    const viewer = this.ownProfile(this.session(token), pid, { activeOnly: true });
+    return {
+      zoos: this.visible(viewer).map(({ p, via }) => {
+        const r = this.headOf(p.id);
+        return { shareId: this.shares.get(p.id)!, name: p.name, avatar: clone(p.avatar), via, meta: r ? clone(r.meta) : null, savedAt: r ? r.createdAt : null };
+      }),
+    };
+  }
+  /** @internal */
+  h_openZoo(token: string | null, pid: string, shareId: string): Omit<VisitZooResponse, 'serverTime'> {
+    const viewer = this.ownProfile(this.session(token), pid, { activeOnly: true });
+    const z = this.visible(viewer).find(({ p }) => this.shares.get(p.id) === shareId);
+    const r = z ? this.headOf(z.p.id) : undefined;
+    if (!z || !r || r.data === null) throw notFound();
+    return { name: z.p.name, avatar: clone(z.p.avatar), meta: clone(r.meta), savedAt: r.createdAt, encoding: 'gzip+base64', data: r.data };
+  }
+  /** @internal */
+  h_putMatchZoo(token: string | null, matchId: string, body: MatchZooBody): Omit<MatchZooPutResponse, 'serverTime'> {
+    const p = this.ownProfile(this.session(token), body.profileId, { activeOnly: true });
+    const m = this.state.matches.find((x) => x.id === matchId);
+    const seat = m?.seats.find((x) => x.profileId === p.id);
+    if (!m || !seat) throw notFound();
+    if (m.status !== 'active' && m.status !== 'finished') throw fail(409, 'match_state');
+    this.decodeUpload(body.data, body.sha256, null, FINAL_SAVE_MAX_GZ_BYTES);
+    if (!this.shares.has(p.id)) return { stored: false };
+    this.peeks.set(`${m.id}:${seat.seat}`, { data: body.data, at: this.now() });
+    return { stored: true };
+  }
+  /** @internal */
+  h_getMatchZoo(token: string | null, matchId: string, profileId: string): Omit<VisitZooResponse, 'serverTime'> {
+    const p = this.ownProfile(this.session(token), profileId, { activeOnly: true });
+    const m = this.state.matches.find((x) => x.id === matchId);
+    const me = m?.seats.find((x) => x.profileId === p.id);
+    if (!m || !me) throw notFound();
+    const them = m.seats.find((x) => x.seat !== me.seat);
+    const peek = them && them.profileId && this.shares.has(them.profileId) ? this.peeks.get(`${m.id}:${them.seat}`) : undefined;
+    if (!them || !peek) throw notFound();
+    return { name: them.name, avatar: clone(them.avatar), meta: null, savedAt: peek.at, encoding: 'gzip+base64', data: peek.data };
+  }
+
   /** @internal */
   h_signOut(token: string | null): void {
     const s = this.session(token);
@@ -411,11 +510,11 @@ export class FakeCloud {
     return { account: { id: a.id, email: a.email, createdAt: a.createdAt }, ...this.lists(a.id, s.deviceId), config: this.h_config() };
   }
   /** @internal */
-  h_deleteAccount(token: string | null, body: DeleteAccountBody): void {
+  h_deleteAccount(token: string | null, body: DeleteAccountBody | DeleteDeviceAccountBody): void {
     const s = this.session(token);
-    const id = this.verifyIdToken(body.idToken, body.nonce);
+    const sub = 'deviceSecret' in body ? `device:${sha256HexSync(new TextEncoder().encode(body.deviceSecret))}` : this.verifyIdToken(body.idToken, body.nonce).sub;
     const a = this.state.accounts.find((x) => x.id === s.accountId)!;
-    if (a.sub !== id.sub) throw fail(403, 'reauth_mismatch');
+    if (a.sub !== sub) throw fail(403, 'reauth_mismatch');
     const pids = new Set(this.state.profiles.filter((p) => p.accountId === a.id).map((p) => p.id));
     for (const m of this.state.matches) {
       for (const seat of m.seats) {
@@ -578,7 +677,7 @@ export class FakeCloud {
   }
 
   /** Server-side checks of an uploaded save (size, sha256, gzip JSON with numeric version). */
-  private decodeUpload(data: string, sha: string, saveVersion: number, maxGz: number): { sizeGz: number; sizeRaw: number; sha: string } {
+  private decodeUpload(data: string, sha: string, saveVersion: number | null, maxGz: number): { sizeGz: number; sizeRaw: number; sha: string } {
     let bytes: Uint8Array;
     try {
       bytes = base64ToBytes(data);
@@ -600,7 +699,7 @@ export class FakeCloud {
     } catch {
       throw fail(422, 'bad_save');
     }
-    if (typeof v !== 'number' || v !== saveVersion) throw fail(422, 'bad_save');
+    if (typeof v !== 'number' || (saveVersion !== null && v !== saveVersion)) throw fail(422, 'bad_save');
     return { sizeGz: bytes.length, sizeRaw: utf8Length(json), sha: real };
   }
 
@@ -1112,8 +1211,29 @@ export class FakeCloudClient implements CloudApi {
   account(): Promise<AccountResponse> {
     return this.r('account', {}, undefined, (t) => this.fake.h_account(t) as AccountResponse);
   }
-  deleteAccount(body: DeleteAccountBody): Promise<void> {
+  deleteAccount(body: DeleteAccountBody | DeleteDeviceAccountBody): Promise<void> {
     return this.r('deleteAccount', {}, undefined, (t) => this.fake.h_deleteAccount(t, body));
+  }
+  signInDevice(body: DeviceSignInBody): Promise<SignInResponse> {
+    return this.r('signInDevice', { body }, undefined, () => this.fake.h_signInDevice(body) as SignInResponse);
+  }
+  getSharing(pid: string): Promise<SharingResponse> {
+    return this.r('getSharing', { pid }, undefined, (t) => this.fake.h_getSharing(t, pid) as SharingResponse);
+  }
+  setSharing(pid: string, sharing: boolean): Promise<SharingResponse> {
+    return this.r('setSharing', { pid }, undefined, (t) => this.fake.h_setSharing(t, pid, sharing) as SharingResponse);
+  }
+  listZoos(pid: string): Promise<VisitListResponse> {
+    return this.r('listZoos', { pid }, undefined, (t) => this.fake.h_listZoos(t, pid) as VisitListResponse);
+  }
+  openZoo(pid: string, shareId: string): Promise<VisitZooResponse> {
+    return this.r('openZoo', { pid }, undefined, (t) => this.fake.h_openZoo(t, pid, shareId) as VisitZooResponse);
+  }
+  putMatchZoo(matchId: string, body: MatchZooBody): Promise<MatchZooPutResponse> {
+    return this.r('putMatchZoo', { matchId }, undefined, (t) => this.fake.h_putMatchZoo(t, matchId, body) as MatchZooPutResponse);
+  }
+  getMatchZoo(matchId: string, profileId: string): Promise<VisitZooResponse> {
+    return this.r('getMatchZoo', { matchId }, undefined, (t) => this.fake.h_getMatchZoo(t, matchId, profileId) as VisitZooResponse);
   }
   profiles(): Promise<ProfilesResponse> {
     return this.r('profiles', {}, undefined, (t) => this.fake.h_profiles(t) as ProfilesResponse);

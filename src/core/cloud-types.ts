@@ -123,7 +123,19 @@ export interface CloudHandle {
   readonly local: LocalStore;
   readonly sync: SyncEngine;
   readonly versus: VersusApi;
+  /** Zoo visits (docs/ZOO_VISITS.md). Optional so older test doubles still type-check. */
+  readonly visits?: VisitsApi;
   init(): Promise<void>;                       // device binding (P5), session restore, housekeeping; no network
+}
+export interface VisitsApi {
+  readonly available: boolean;
+  sharingCached(pid: string): boolean;
+  getSharing(pid: string): Promise<boolean>;
+  setSharing(pid: string, on: boolean): Promise<boolean>;
+  list(pid: string): Promise<Api.VisitZooDto[]>;
+  open(pid: string, shareId: string): Promise<{ name: string; avatar: Api.Avatar; meta: Api.SaveMeta | null; savedAt: number; json: string }>;
+  openMatch(matchId: string, pid: string): Promise<{ name: string; avatar: Api.Avatar; meta: Api.SaveMeta | null; savedAt: number; json: string }>;
+  uploadMatchZoo(matchId: string, pid: string, json: string): Promise<boolean>;
 }
 export interface GoogleSignIn { available(): Promise<boolean>; getIdToken(nonce: string): Promise<{ idToken: string } | null>; signOut(): Promise<void> }
 export interface DeviceProvider { info(): Promise<{ name: string; platform: 'android' | 'web'; hwId: string | null }> }

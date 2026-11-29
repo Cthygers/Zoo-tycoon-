@@ -45,6 +45,16 @@ export const DeleteAccountSchema = z.strictObject({
   nonce: z.string().min(1).max(256),
 });
 
+/** A device secret: 32+ random bytes, base64url (43..128 chars). */
+export const zDeviceSecret = z.string().regex(/^[A-Za-z0-9_-]{43,128}$/, 'not a valid device secret');
+
+export const DeviceSignInSchema = z.strictObject({
+  secret: zDeviceSecret,
+  device: DeviceSchema,
+});
+
+export const DeleteDeviceAccountSchema = z.strictObject({ deviceSecret: zDeviceSecret });
+
 export const AvatarSchema = z.strictObject({
   animal: z.enum(AVATAR_ANIMALS),
   color: z.number().int().min(0).max(AVATAR_COLORS - 1),
@@ -204,4 +214,15 @@ export const FinishSchema = z.strictObject({
     data: zB64(600_000),
     sha256: zSha,
   }),
+});
+
+// ------------------------------------------------------------------ zoo visits
+export const SharingSchema = z.strictObject({ sharing: z.boolean() });
+/** Share handles are random ids (same shape as every other id). */
+export const zShareId = zId;
+export const MatchZooSchema = z.strictObject({
+  profileId: zId,
+  encoding: z.literal('gzip+base64'),
+  data: zB64(600_000),
+  sha256: zSha,
 });

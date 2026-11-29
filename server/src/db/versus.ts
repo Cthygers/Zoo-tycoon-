@@ -442,7 +442,7 @@ export function unsettledMatchIds(db: DB, now: number): string[] {
  * no device, no final save. Rematch invitations to them are dropped; matches with no remaining seat are deleted.
  */
 export function detachProfilesFromMatches(db: DB, pids: string[], accountId: string | null): void {
-  const clear = `profile_id = NULL, account_id = NULL, name = '${PLAYER_LEFT}', final_save = NULL, device_id = NULL, device_name = NULL`;
+  const clear = `profile_id = NULL, account_id = NULL, name = '${PLAYER_LEFT}', final_save = NULL, peek_save = NULL, peek_at = NULL, device_id = NULL, device_name = NULL`;
   for (const pid of pids) {
     db.run(`UPDATE match_seats SET ${clear} WHERE profile_id = ?`, pid);
     db.run('UPDATE matches SET invited_profile_id = NULL WHERE invited_profile_id = ?', pid);

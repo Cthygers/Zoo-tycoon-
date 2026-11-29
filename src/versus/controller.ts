@@ -130,6 +130,9 @@ export function rulesOf(m: MatchDto): VersusRules {
 }
 
 /** Only these hourly snapshots go to the server (4 a zoo day); the last hour travels with the finish. */
+/** A shared match zoo is re-sent every this many match hours (about a real minute), and at the end. */
+export const MATCH_ZOO_EVERY_HOURS = 12;
+
 export function shouldUpload(h: number, hoursTotal: number): boolean {
   return h > 0 && h % SNAPSHOT_EVERY_HOURS === 0 && h < hoursTotal;
 }
@@ -562,6 +565,24 @@ class Controller implements VersusController {
     }
     if (rec.lost || !shouldUpload(h, v.hoursTotal)) return;
     this.d.cloud.versus.enqueueSnapshots(this.matchId, this.pid, [snap]);
+    if (h % MATCH_ZOO_EVERY_HOURS === 0) this.shareMatchZoo();
+  }
+
+  /**
+   * Zoo visits (docs/ZOO_VISITS.md): when this player lets friends visit, send the opponent a fresh copy
+   * of the match zoo now and then, and once at the end. Fire and forget; nothing waits for it.
+   */
+  private shareMatchZoo(): void {
+    const visits = this.d.cloud.visits;
+    const sim = this.sim;
+    if (!visits || !sim || !visits.available || !visits.sharingCached(this.pid)) return;
+    let json: string;
+    try {
+      json = JSON.stringify(sim.serialize());
+    } catch {
+      return;
+    }
+    void visits.uploadMatchZoo(this.matchId, this.pid, json).catch(() => false);
   }
 
   /** The budget ran out: freeze at the last completed hour (the versusEnded handler does the rest). */
@@ -595,6 +616,7 @@ class Controller implements VersusController {
           console.error('[versus] could not queue the final score', err);
         }
       }
+      this.shareMatchZoo();
     }
     this.persist();
     try {

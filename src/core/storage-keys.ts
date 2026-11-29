@@ -15,6 +15,7 @@ export const KEYS = {
   legacyTour: 'wildhaven-tour',                            // read-only
   device: 'wh2:device',
   auth: 'wh2:auth',
+  deviceSecret: 'wh2:device-secret',                       // device sign-in (no Google): this install's account secret
   last: 'wh2:last',
   index: 'wh2:index',
   slotPrefix: 'wh2:slot:',

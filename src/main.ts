@@ -28,6 +28,7 @@ import { menuHandleBack } from './ui/screens';
 import { createTutorialExtension, type TutorialExtension } from './ui/tutorial';
 import { wantsFirstRun } from './ui/tutorial/profile';
 import { createVersusExtension, openVersusHub } from './ui/versus';
+import { createVisitExtension, type VisitInfo } from './ui/visits/extension';
 import { createVersusController, VersusBootError, type VersusController } from './versus/controller';
 import { createSoakRecorder } from './versus/soak';
 import { createEntityViews } from './views';
@@ -97,11 +98,16 @@ function consumeBootIntent(): BootIntent | null {
     if (!t || typeof t !== 'object') return null;
     const player = typeof t.player === 'string' && t.player ? t.player : undefined;
     if (t.kind === 'menu') return { kind: 'menu', player };
-    if (t.kind !== 'continue' && t.kind !== 'new' && t.kind !== 'tutorial' && t.kind !== 'versus') return null;
+    if (t.kind !== 'continue' && t.kind !== 'new' && t.kind !== 'tutorial' && t.kind !== 'versus' && t.kind !== 'visit') return null;
     if (!player || typeof t.slot !== 'string') return null;
     const slot = t.slot as MenuResult['slot'];
     if (slot !== 'main' && slot !== 'practice' && !matchIdOf(slot)) return null;
     if (t.kind === 'versus' && !(t.matchId ?? matchIdOf(slot))) return null;
+    if (t.kind === 'visit') {
+      const v = t.visit as { from?: unknown; shareId?: unknown; matchId?: unknown } | undefined;
+      const ok = !!v && ((v.from === 'share' && typeof v.shareId === 'string') || (v.from === 'match' && typeof v.matchId === 'string'));
+      if (!ok) return null;
+    }
     return t as MenuResult;
   } catch {
     return null;
@@ -212,10 +218,13 @@ async function boot() {
   }
   const versusMatchId = menu.kind === 'versus' ? (menu.matchId ?? matchIdOf(menu.slot)) : null;
   const inVersus = !!versusMatchId;
+  // Visiting someone's zoo read-only (docs/ZOO_VISITS.md): like the showcase zoo, it is never saved.
+  const visit = menu.kind === 'visit' && menu.visit ? menu.visit : null;
+  const showcase = demo || !!visit;
 
   if (menu.discard) cloud.local.remove(slotKey(menu.player, menu.discard));
   const player = cloud.profiles.player(menu.player);
-  if (!demo) {
+  if (!showcase) {
     cloud.profiles.setLast(menu.player);
     writeActiveSlot(storage, menu.player, menu.slot);
   }
@@ -281,7 +290,25 @@ async function boot() {
   // Cumulative unpaused foreground play of this slot (spec §3.6), never reset, not even by New zoo.
   let playSeconds = 0;
 
-  if (versusMatchId) {
+  let visitInfo: VisitInfo | null = null;
+  if (visit) {
+    loader.setProgress(0.06, 'Walking over to their zoo…');
+    try {
+      const visits = cloud.visits;
+      const pid = player.profileId;
+      if (!visits || !pid) throw new Error('Sign in to visit friends.');
+      const z = visit.from === 'share' ? await visits.open(pid, visit.shareId) : await visits.openMatch(visit.matchId, pid);
+      sim.load(JSON.parse(z.json));
+      loaded = true;
+      visitInfo = { name: z.name, avatar: z.avatar, from: visit.from };
+    } catch (err) {
+      const m = (err as { message?: unknown } | null)?.message;
+      const text = typeof m === 'string' && m && !/^\w*Error$/.test(m) && !/JSON|Unexpected|token/i.test(m) ? m : "That zoo couldn't be opened. Try again later.";
+      console.warn('[visit] could not open the zoo', err);
+      await showBootMessage(uiRoot, text);
+      return toMenu();
+    }
+  } else if (versusMatchId) {
     versusCtrl = createVersusController({ cloud, events, player, matchId: versusMatchId, save: () => void saveImpl(), switchSlot });
     try {
       await versusCtrl.boot(sim);
@@ -373,7 +400,7 @@ async function boot() {
   // slot as a compressed record that the sync engine pushes (a versus slot is local-only).
   const saveKey: SlotKey = versusCtrl ? versusCtrl.slotKey : activeKey;
   const save = (): 'saved' | 'showcase' | 'kept' | 'failed' => {
-    if (demo) return 'showcase'; // never overwrite the player's save with the showcase zoo
+    if (showcase) return 'showcase'; // never overwrite the player's save with the showcase or a visited zoo
     if (!mayWriteSave) return 'kept'; // the unreadable save could not be backed up: keep it
     try {
       const r = cloud.local.write(saveKey, JSON.stringify(sim.serialize()), metaFromSim(sim, playSeconds));
@@ -406,14 +433,15 @@ async function boot() {
   // ------------------------------------------------------------ UI extensions (spec §7.2)
   const extensions: UIExtension[] = [];
   let tutorial: TutorialExtension | null = null;
-  if (!demo) {
+  if (!showcase) {
     // the showcase/soak zoo never runs the tutorial (it would also record the guest's tutorial state)
     const start: 'first' | 'practice' | null =
       menu.kind === 'tutorial' ? 'practice' : menu.kind === 'new' && (menu.startTutorial || wantsFirstRun(storage, menu.player)) ? 'first' : null;
     tutorial = createTutorialExtension({ player, start, versusEnabled: cloud.enabled });
     extensions.push(tutorial);
   }
-  if (cloud.enabled && !demo) extensions.push(createAccountExtension(cloud, { player, prompts }));
+  if (cloud.enabled && !showcase) extensions.push(createAccountExtension(cloud, { player, prompts }));
+  if (visitInfo) extensions.push(createVisitExtension(visitInfo, menu.player));
   if (versusCtrl) extensions.push(createVersusExtension(versusCtrl));
   // the player's tutorial state follows them to their other devices
   events.on('tutorial', () => {

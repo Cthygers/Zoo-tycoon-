@@ -21,6 +21,7 @@ import { registerProfiles } from './routes/profiles.js';
 import { registerPublic } from './routes/public.js';
 import { registerSaves } from './routes/saves.js';
 import { registerVersus } from './routes/versus.js';
+import { registerVisits } from './routes/visits.js';
 
 export interface AppDeps {
   db: DB;
@@ -175,6 +176,7 @@ export function createApp(deps: AppDeps): FastifyInstance {
     registerAuth(api, ctx, {
       nonce: [ip('nonce-min', 10, MINUTE_MS), ip('nonce-hour', 50, HOUR_MS)],
       google: [ip('google-min', 10, MINUTE_MS), ip('google-hour', 50, HOUR_MS)],
+      device: [ip('device-min', 10, MINUTE_MS), ip('device-hour', 30, HOUR_MS)],
     });
     registerAccount(api, ctx);
     registerProfiles(api, ctx, acct('profile-writes', 20, HOUR_MS));
@@ -187,6 +189,15 @@ export function createApp(deps: AppDeps): FastifyInstance {
       create: acct('versus-create', 10, HOUR_MS),
       codes: [acct('codes-min', 10, MINUTE_MS), acct('codes-day', 60, DAY_MS)],
       snapshots: makeLimiter(api, 'snapshots', 30, MINUTE_MS, (r) => {
+        const id = (r.params as { id?: string }).id;
+        const pid = (r.body as { profileId?: unknown } | undefined)?.profileId;
+        return id && typeof pid === 'string' ? `${id}:${pid}` : null;
+      }),
+    });
+    registerVisits(api, ctx, {
+      sharing: acct('sharing', 20, HOUR_MS),
+      open: acct('visit-open', 30, HOUR_MS),
+      matchZoo: makeLimiter(api, 'match-zoo', 4, MINUTE_MS, (r) => {
         const id = (r.params as { id?: string }).id;
         const pid = (r.body as { profileId?: unknown } | undefined)?.profileId;
         return id && typeof pid === 'string' ? `${id}:${pid}` : null;

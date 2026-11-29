@@ -282,3 +282,41 @@ export interface FinishBody {
   save: { encoding: 'gzip+base64'; data: string; sha256: string };
 }
 export interface ProfileOnlyBody { profileId: string }
+
+// ------------------------------------------------------------------ device sign-in (no Google)
+/**
+ * POST /v1/auth/device — only when the server runs with ALLOW_DEVICE_SIGNIN=1. `secret` is 32+ random
+ * bytes (base64url) the phone made once and keeps (wh2:device-secret); the account is that secret.
+ * The response is the normal SignInResponse (email null).
+ */
+export interface DeviceSignInBody { secret: string; device: DeviceInfo }
+/** DELETE /v1/account for a device account: the secret instead of a fresh Google sign-in. */
+export interface DeleteDeviceAccountBody { deviceSecret: string }
+
+// ------------------------------------------------------------------ zoo visits (docs/ZOO_VISITS.md)
+/** GET/PUT /v1/profiles/:pid/sharing. Off by default; switching it on makes a new share handle. */
+export interface SharingBody { sharing: boolean }
+export interface SharingResponse { sharing: boolean; serverTime: Millis }
+/** A zoo the player may visit: family on the same account, or someone they played Versus with. */
+export interface VisitZooDto {
+  shareId: string;                // opaque handle, never a profile or account id
+  name: string;
+  avatar: Avatar;
+  via: 'family' | 'versus';
+  meta: SaveMeta | null;          // null = they share, but have no zoo online yet
+  savedAt: Millis | null;
+}
+export interface VisitListResponse { zoos: VisitZooDto[]; serverTime: Millis }
+/** One visited zoo (read-only): the owner's newest cloud save, or their latest Versus match zoo. */
+export interface VisitZooResponse {
+  name: string;
+  avatar: Avatar;
+  meta: SaveMeta | null;
+  savedAt: Millis;
+  encoding: 'gzip+base64';
+  data: string;
+  serverTime: Millis;
+}
+/** PUT /v1/versus/matches/:id/zoo — the latest copy of my match zoo, kept only while I share. */
+export interface MatchZooBody { profileId: string; encoding: 'gzip+base64'; data: string; sha256: string }
+export interface MatchZooPutResponse { stored: boolean; serverTime: Millis }

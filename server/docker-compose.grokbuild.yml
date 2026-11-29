@@ -1,0 +1,10 @@
+# grokbuild: joins the shared Caddy network (mapper_default) and keeps a localhost port for checks.
+services:
+  api:
+    ports: !override
+      - "127.0.0.1:8797:8080"
+    networks: [default, caddy]
+networks:
+  caddy:
+    name: mapper_default
+    external: true

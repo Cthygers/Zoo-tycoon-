@@ -17,6 +17,8 @@ export interface AuthRecord {
   expiresAt: number;
   /** A 401 was seen: the token is dead, the account's data stays (needs-signin). */
   stale?: boolean;
+  /** 'device' = a device-sign-in account (no Google): deletion proves itself with the secret. */
+  via?: 'device';
 }
 
 export const AUTH_MSG = {
@@ -38,6 +40,10 @@ export interface AuthDeps {
   now: () => number;
   device: () => { id: string; name: string; platform: 'android' | 'web' };
   appVersion: string;
+  /** Offer device sign-in (no Google) when Google sign-in is unavailable (VITE_DEVICE_SIGNIN). */
+  deviceSignIn?: boolean;
+  /** Random bytes for the device secret (tests). */
+  randomBytes?: (n: number) => Uint8Array;
   /** After a successful sign-in: push dirty slots, upload stashes, flush outboxes. */
   onSignedIn?: () => void;
   /** Final sync before sign-out (≤ the given ms); resolves with what is still not online. */
@@ -51,7 +57,9 @@ export function readAuth(s: Pick<Storage, 'getItem'>): AuthRecord | null {
     if (!raw) return null;
     const a = JSON.parse(raw) as Partial<AuthRecord>;
     if (typeof a.accountId !== 'string' || typeof a.token !== 'string' || !a.accountId || !a.token) return null;
-    return { accountId: a.accountId, email: typeof a.email === 'string' ? a.email : null, token: a.token, expiresAt: Number(a.expiresAt) || 0, stale: a.stale === true };
+    const rec: AuthRecord = { accountId: a.accountId, email: typeof a.email === 'string' ? a.email : null, token: a.token, expiresAt: Number(a.expiresAt) || 0, stale: a.stale === true };
+    if (a.via === 'device') rec.via = 'device';
+    return rec;
   } catch {
     return null;
   }
@@ -128,7 +136,10 @@ export class AuthManagerImpl implements AuthManager {
       } catch {
         available = false;
       }
-      if (!available) return this.error('no_google', AUTH_MSG.noGoogle);
+      if (!available) {
+        if (this.d.deviceSignIn) return await this.signInWithDevice();
+        return this.error('no_google', AUTH_MSG.noGoogle);
+      }
       let nonce: string;
       try {
         nonce = (await this.d.api.nonce()).nonce;
@@ -156,7 +167,56 @@ export class AuthManagerImpl implements AuthManager {
       } catch (e) {
         return this.serverError(e);
       }
-      this.rec = { accountId: res.account.id, email: res.account.email, token: res.session.token, expiresAt: res.session.expiresAt };
+      return this.adopt(res);
+    } finally {
+      this.busy = false;
+      if (this.state.get().kind === 'signing-in') this.publish();
+    }
+  }
+
+  /** This install's device secret (made once, kept in wh2:device-secret). */
+  deviceSecret(create = true): string | null {
+    let s: string | null = null;
+    try {
+      s = this.d.storage.getItem(KEYS.deviceSecret);
+    } catch {
+      s = null;
+    }
+    if (s && /^[A-Za-z0-9_-]{43,128}$/.test(s)) return s;
+    if (!create) return null;
+    const bytes = this.d.randomBytes ? this.d.randomBytes(32) : (() => {
+      const b = new Uint8Array(32);
+      globalThis.crypto.getRandomValues(b);
+      return b;
+    })();
+    let bin = '';
+    for (const x of bytes) bin += String.fromCharCode(x);
+    s = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    try {
+      this.d.storage.setItem(KEYS.deviceSecret, s);
+    } catch {
+      return null; // without storage the account could never be found again
+    }
+    return s;
+  }
+
+  private async signInWithDevice(): Promise<SignInOutcome> {
+    const secret = this.deviceSecret();
+    if (!secret) return this.error('unknown', AUTH_MSG.unknown);
+    const dev = this.d.device();
+    let res: SignInResponse;
+    try {
+      res = await this.d.api.signInDevice({ secret, device: { id: dev.id, name: dev.name.slice(0, 40) || 'Phone', platform: dev.platform, appVersion: this.d.appVersion } });
+    } catch (e) {
+      return this.serverError(e);
+    }
+    return this.adopt(res, 'device');
+  }
+
+  /** Keep a successful sign-in (Google or device). */
+  private adopt(res: SignInResponse, via?: 'device'): SignInOutcome {
+    {
+      this.rec = { accountId: res.account.id, email: res.account.email, token: res.session.token, expiresAt: res.session.expiresAt, ...(via ? { via } : {}) };
       try {
         this.d.storage.setItem(KEYS.auth, JSON.stringify(this.rec));
       } catch {
@@ -178,10 +238,12 @@ export class AuthManagerImpl implements AuthManager {
         console.warn('[net] after sign-in', e);
       }
       return { kind: 'ok', isNew: res.isNew };
-    } finally {
-      this.busy = false;
-      if (this.state.get().kind === 'signing-in') this.publish();
     }
+  }
+
+  /** True for a device-sign-in account (no Google). */
+  get isDeviceAccount(): boolean {
+    return this.rec?.via === 'device';
   }
 
   private serverError(e: unknown): SignInOutcome {
@@ -230,6 +292,27 @@ export class AuthManagerImpl implements AuthManager {
   async deleteAccount(): Promise<'ok' | 'cancelled' | 'mismatch' | 'offline' | 'error'> {
     if (!this.d.enabled || !this.rec) return 'error';
     const acc = this.rec.accountId;
+    if (this.rec.via === 'device') {
+      const secret = this.deviceSecret(false);
+      if (!secret) return 'mismatch';
+      try {
+        await this.d.api.deleteAccount({ deviceSecret: secret });
+      } catch (e) {
+        const f = asFailure(e);
+        if (f.code === 'reauth_mismatch') return 'mismatch';
+        if (isOfflineFailure(f)) return 'offline';
+        if (f.status === 401) this.markNeedsSignin();
+        return 'error';
+      }
+      this.d.local.deleteAccountLocal(acc);
+      try {
+        this.d.storage.removeItem(KEYS.deviceSecret); // a fresh account next time
+      } catch {
+        /* ignore */
+      }
+      this.forget();
+      return 'ok';
+    }
     let nonce: string;
     try {
       nonce = (await this.d.api.nonce()).nonce;

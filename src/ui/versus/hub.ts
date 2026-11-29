@@ -16,9 +16,10 @@ import { avatarSvg } from '../avatars';
 import { button, el, escapeHtml, iconEl } from '../dom';
 import { icon, type IconName } from '../icons';
 import { injectVersusStyles } from './styles';
+import { VISITS_CSS, renderVisits } from '../visits/screen';
 import { budgetLabel, deadlineText, fmtMinutes, fmtPoints, lengthLabel, myTurn, seatOf, shareText, statusChip } from './view';
 
-export type HubScreen = 'hub' | 'challenge' | 'code' | 'join' | 'family' | 'lobby';
+export type HubScreen = 'hub' | 'challenge' | 'code' | 'join' | 'family' | 'lobby' | 'visits';
 
 export interface VersusHubDeps {
   cloud: CloudHandle;
@@ -147,6 +148,7 @@ class Hub {
       card('trophy', 'gold', 'Challenge a friend', 'Pick a time, get a code', () => this.showChallenge()),
       card('key', 'sky', 'Join with a code', "Type your friend's code", () => this.showJoin()),
       card('users', 'leaf', 'Play with family', others.length ? 'Someone on this account' : 'Add another player first', () => this.showFamily(), !others.length),
+      ...(this.deps.cloud.visits ? [card('eye', 'sky', "Visit friends' zoos", 'Look around, and share yours', () => this.showVisits(), !v.available)] : []),
     ]);
     const note = el('small', { text: this.online === false ? 'Offline — saved list' : '' });
     const list = el('div', 'wh-vs-list');
@@ -501,6 +503,32 @@ class Hub {
     this.frame(`You vs ${who.name}`, [vs, picker.el, err], [go]);
   }
 
+  // ------------------------------------------------------------------ zoo visits (docs/ZOO_VISITS.md)
+  showVisits(): void {
+    const visits = this.deps.cloud.visits;
+    if (!visits) return;
+    this.screen = 'visits';
+    if (!document.getElementById('wh-vz-css')) {
+      const st = document.createElement('style');
+      st.id = 'wh-vz-css';
+      st.textContent = VISITS_CSS;
+      document.head.append(st);
+    }
+    const body = el('div', 'wh-vz');
+    this.frame("Friends' zoos", [body]);
+    renderVisits({
+      visits,
+      pid: this.pid,
+      body,
+      onOpen: (z) => this.finish({ kind: 'visit', player: this.deps.player.ref, slot: 'practice', visit: { from: 'share', shareId: z.shareId } }),
+    });
+  }
+
+  /** Look at my opponent's match zoo (when they share it). */
+  private visitMatch(m: MatchDto): void {
+    this.finish({ kind: 'visit', player: this.deps.player.ref, slot: 'practice', visit: { from: 'match', matchId: m.id } });
+  }
+
   // ------------------------------------------------------------------ lobby
   showLobby(m: MatchDto): void {
     this.screen = 'lobby';
@@ -537,6 +565,9 @@ class Hub {
     const playable = myTurn(m) && !elsewhere && m.rulesVersion <= VERSUS_RULES_VERSION;
     if (playable) foot.push(button('wh-btn-primary', 'play1', 'Play!', () => this.play(m)));
     if (m.status === 'open' && m.code) foot.push(button('wh-btn-ghost', 'share', 'Share code', () => void this.share(m.code!, msg)));
+    if (joined && this.deps.cloud.visits && (m.status === 'active' || m.status === 'finished')) {
+      foot.push(button('wh-btn-ghost', 'eye', `See ${joined.name}'s zoo`, () => this.visitMatch(m)));
+    }
     foot.push(button('wh-btn-ghost', 'chevronLeft', 'Back to matches', () => this.showHub()));
     if (myTurn(m)) foot.push(el('button', { class: 'wh-vs-link', text: 'Give up', attrs: { type: 'button' }, onClick: () => this.confirmGiveUp(m, msg) }));
     this.frame(m.kind === 'family' ? 'Family match' : 'Match', body, foot);
@@ -575,6 +606,7 @@ class Hub {
     else if (s.screen === 'family') this.showFamily();
     else if (s.screen === 'code' && s.match) this.showCode(s.match);
     else if (s.screen === 'lobby' && s.match) this.showLobby(s.match);
+    else if (s.screen === 'visits') this.showVisits();
     else this.showHub();
   }
 }

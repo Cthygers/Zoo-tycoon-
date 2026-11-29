@@ -50,6 +50,11 @@ export function runHousekeeping(db: DB, now: number): HousekeepingResult {
       'UPDATE match_seats SET final_save = NULL WHERE final_save IS NOT NULL AND match_id IN (SELECT id FROM matches WHERE finished_at IS NOT NULL AND finished_at < ?)',
       now - 30 * DAY_MS,
     ).changes;
+    // Match zoos shared for visits (docs/ZOO_VISITS.md): kept 30 days after the match, like final saves.
+    db.run(
+      'UPDATE match_seats SET peek_save = NULL, peek_at = NULL WHERE peek_save IS NOT NULL AND match_id IN (SELECT id FROM matches WHERE finished_at IS NOT NULL AND finished_at < ?)',
+      now - 30 * DAY_MS,
+    );
     // Codes of settled matches stay answerable ("This challenge has ended") for a week, then are freed.
     out.codesFreed = db.run(
       "UPDATE matches SET code = NULL WHERE code IS NOT NULL AND status <> 'open' AND COALESCE(finished_at, code_expires_at, created_at) < ?",

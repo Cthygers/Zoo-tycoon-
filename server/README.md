@@ -115,7 +115,8 @@ Set these in `server/.env` (see `.env.example`). Everything has a sensible defau
 
 | Variable | Default | Notes |
 |---|---|---|
-| `GOOGLE_CLIENT_IDS` | — (required) | the Google OAuth **Web** client id (comma list allowed) |
+| `GOOGLE_CLIENT_IDS` | — (required unless `ALLOW_DEVICE_SIGNIN=1`) | the Google OAuth **Web** client id (comma list allowed) |
+| `ALLOW_DEVICE_SIGNIN` | `0` | `1` = `POST /v1/auth/device`: sign in with a random per-phone secret, no Google (see `docs/MULTIPLAYER_SERVER.md`). Refused while `ALLOWED_EMAILS` is set |
 | `CONTACT_EMAIL` | — (required in production) | shown on `/privacy` and `/account/delete` |
 | `ALLOWED_ORIGINS` | `https://localhost` | CORS allowlist (the Android app); add `http://localhost:5173` for browser dev |
 | `VERSUS_LENGTHS` | `30,60,90,120` | match lengths offered; drop `90,120` if the phone soak test fails |

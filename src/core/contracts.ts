@@ -507,13 +507,16 @@ export interface PlayerInfo {
   name: string | null;
   avatar: Avatar | null;
 }
+/** A zoo to look at read-only (docs/ZOO_VISITS.md): someone's shared zoo, or my Versus opponent's match zoo. */
+export type VisitTarget = { from: 'share'; shareId: string } | { from: 'match'; matchId: string };
 export interface MenuResult {
-  kind: 'continue' | 'new' | 'tutorial' | 'versus';
+  kind: 'continue' | 'new' | 'tutorial' | 'versus' | 'visit';
   player: PlayerRef;
   slot: SlotName; // continue/new: 'main' | 'practice'; tutorial: 'practice'; versus: `vs-${matchId}`
   matchId?: string;
   startTutorial?: boolean; // 'new' only: run the first-run tutorial even if done/skipped
   discard?: SlotName; // local slot to delete before booting (e.g. 'practice')
+  visit?: VisitTarget; // 'visit' only (slot 'practice' — nothing is ever saved)
 }
 export type BootIntent = MenuResult | { kind: 'menu'; player?: PlayerRef };
 export interface VersusView {

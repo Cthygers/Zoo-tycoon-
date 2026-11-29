@@ -34,6 +34,8 @@ export interface AppConfig {
   minAppVersion: string | null;
   contactEmail: string;
   logLevel: string;
+  /** ALLOW_DEVICE_SIGNIN=1: POST /v1/auth/device makes accounts without Google (an install secret). */
+  allowDeviceSignin: boolean;
 }
 
 export class ConfigError extends Error {
@@ -86,6 +88,7 @@ const EnvSchema = z.object({
   VERSUS_TEST_LENGTH: z.enum(['0', '1', '']).optional(),
   MIN_APP_VERSION: z.string().trim().optional(),
   CONTACT_EMAIL: z.string().trim().optional(),
+  ALLOW_DEVICE_SIGNIN: z.enum(['0', '1', '']).optional(),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional().default('info'),
 });
 
@@ -103,7 +106,9 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
   const production = e.NODE_ENV === 'production';
 
   const googleClientIds = list(e.GOOGLE_CLIENT_IDS);
-  if (googleClientIds.length === 0) problems.push('GOOGLE_CLIENT_IDS is required (the Google OAuth Web client id)');
+  const allowDeviceSignin = e.ALLOW_DEVICE_SIGNIN === '1';
+  // Without Google sign-in the server can still run on device accounts alone.
+  if (googleClientIds.length === 0 && !allowDeviceSignin) problems.push('GOOGLE_CLIENT_IDS is required (the Google OAuth Web client id), unless ALLOW_DEVICE_SIGNIN=1');
   const googleIssuers = e.GOOGLE_ISSUERS === undefined || e.GOOGLE_ISSUERS.trim() === '' ? [...GOOGLE_ISSUERS] : list(e.GOOGLE_ISSUERS);
 
   const lengths: Exclude<VersusLength, 4>[] = [];
@@ -156,6 +161,7 @@ export function loadConfig(env: Record<string, string | undefined>): AppConfig {
     minAppVersion,
     contactEmail: contactEmail || 'the address in CONTACT_EMAIL',
     logLevel: e.LOG_LEVEL,
+    allowDeviceSignin,
   };
 }
 

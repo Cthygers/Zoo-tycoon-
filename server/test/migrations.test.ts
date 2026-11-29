@@ -24,8 +24,8 @@ const tables = (d: DB) => d.all<{ name: string }>("SELECT name FROM sqlite_maste
 describe('migrations', () => {
   it('fresh → latest: every table, STRICT, user_version, pragmas, meta epoch', async () => {
     const r = await migrate(db, { clock });
-    expect(r).toMatchObject({ from: 0, to: 2, applied: ['0001_init.sql', '0002_versus.sql'], backupFile: null });
-    expect(userVersion(db)).toBe(2);
+    expect(r).toMatchObject({ from: 0, to: 3, applied: ['0001_init.sql', '0002_versus.sql', '0003_sharing.sql'], backupFile: null });
+    expect(userVersion(db)).toBe(3);
     expect(tables(db)).toEqual(['accounts', 'auth_nonces', 'match_seats', 'match_snapshots', 'matches', 'meta', 'profiles', 'save_revisions', 'save_stash', 'saves', 'sessions']);
     for (const t of tables(db)) {
       const sql = db.get<{ sql: string }>("SELECT sql FROM sqlite_master WHERE name = ?", t)!.sql;
@@ -50,8 +50,8 @@ describe('migrations', () => {
     const epoch = currentEpoch(db);
     const backups = join(dir, 'backups');
     const r = await migrate(db, { clock, backup: (from, to) => snapshot(db, backups, clock, `pre-migrate-${from}-${to}-${clock.now()}.db.gz`) });
-    expect(r).toMatchObject({ from: 1, to: 2, applied: ['0002_versus.sql'] });
-    expect(r.backupFile).toMatch(/pre-migrate-1-2-\d+\.db\.gz$/);
+    expect(r).toMatchObject({ from: 1, to: 3, applied: ['0002_versus.sql', '0003_sharing.sql'] });
+    expect(r.backupFile).toMatch(/pre-migrate-1-3-\d+\.db\.gz$/);
     expect(readdirSync(backups)).toHaveLength(1);
     expect(db.get<{ n: number }>('SELECT count(*) AS n FROM accounts')!.n).toBe(1);
     expect(currentEpoch(db)).toBe(epoch);
@@ -60,7 +60,7 @@ describe('migrations', () => {
     await restoreDatabase(r.backupFile!, restoredPath, clock); // migrates the restored copy to latest
     const back = openDb(restoredPath);
     expect(back.get<{ n: number }>('SELECT count(*) AS n FROM accounts')!.n).toBe(1);
-    expect(userVersion(back)).toBe(2);
+    expect(userVersion(back)).toBe(3);
     back.close();
   });
 
@@ -72,11 +72,11 @@ describe('migrations', () => {
 
   it('refuses a database newer than this server', async () => {
     await migrate(db, { clock });
-    db.exec('PRAGMA user_version = 3');
+    db.exec('PRAGMA user_version = 4');
     await expect(migrate(db, { clock })).rejects.toBeInstanceOf(NewerDatabaseError);
   });
 
   it('migration files are numbered without gaps', () => {
-    expect(loadMigrations().map((m) => m.version)).toEqual([1, 2]);
+    expect(loadMigrations().map((m) => m.version)).toEqual([1, 2, 3]);
   });
 });

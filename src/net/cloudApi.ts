@@ -8,6 +8,7 @@ import type {
   GetHeadResponse, GoogleSignInBody, JoinMatchBody, LeaseBody, LeaseResponse, MatchListResponse, MatchResponse, NonceResponse,
   PatchProfileBody, ProfileOnlyBody, ProfileResponse, ProfilesResponse, PutSaveBody, PutSaveResponse, RemoveProfileResponse,
   SaveDataResponse, SeriesResponse, SignInResponse, SnapshotsBody, SnapshotsResponse, StashBody, StashResponse,
+  DeleteDeviceAccountBody, DeviceSignInBody, MatchZooBody, MatchZooPutResponse, SharingResponse, VisitListResponse, VisitZooResponse,
 } from '../../shared/api-types';
 import { HttpClient, LARGE_TIMEOUT_MS, SMALL_TIMEOUT_MS, type KeepaliveSent } from './http';
 
@@ -32,7 +33,16 @@ export interface CloudApi {
   signIn(body: GoogleSignInBody): Promise<SignInResponse>;
   signOut(): Promise<void>;
   account(): Promise<AccountResponse>;
-  deleteAccount(body: DeleteAccountBody): Promise<void>;
+  deleteAccount(body: DeleteAccountBody | DeleteDeviceAccountBody): Promise<void>;
+  /** Device sign-in (no Google), only on servers with ALLOW_DEVICE_SIGNIN=1. */
+  signInDevice(body: DeviceSignInBody): Promise<SignInResponse>;
+  // zoo visits (docs/ZOO_VISITS.md)
+  getSharing(pid: string): Promise<SharingResponse>;
+  setSharing(pid: string, sharing: boolean): Promise<SharingResponse>;
+  listZoos(pid: string): Promise<VisitListResponse>;
+  openZoo(pid: string, shareId: string): Promise<VisitZooResponse>;
+  putMatchZoo(matchId: string, body: MatchZooBody): Promise<MatchZooPutResponse>;
+  getMatchZoo(matchId: string, profileId: string): Promise<VisitZooResponse>;
   // profiles
   profiles(): Promise<ProfilesResponse>;
   createProfile(body: CreateProfileBody): Promise<ProfileResponse>;
@@ -107,8 +117,30 @@ export class HttpCloudApi implements CloudApi {
   account(): Promise<AccountResponse> {
     return this.http.request('GET', '/v1/account');
   }
-  async deleteAccount(body: DeleteAccountBody): Promise<void> {
+  async deleteAccount(body: DeleteAccountBody | DeleteDeviceAccountBody): Promise<void> {
     await this.http.request<void>('DELETE', '/v1/account', { body, timeoutMs: LARGE_TIMEOUT_MS });
+  }
+  signInDevice(body: DeviceSignInBody): Promise<SignInResponse> {
+    return this.http.request('POST', '/v1/auth/device', { auth: false, body });
+  }
+
+  getSharing(pid: string): Promise<SharingResponse> {
+    return this.http.request('GET', `${P(pid)}/sharing`);
+  }
+  setSharing(pid: string, sharing: boolean): Promise<SharingResponse> {
+    return this.http.request('PUT', `${P(pid)}/sharing`, { body: { sharing } });
+  }
+  listZoos(pid: string): Promise<VisitListResponse> {
+    return this.http.request('GET', `${P(pid)}/zoos`);
+  }
+  openZoo(pid: string, shareId: string): Promise<VisitZooResponse> {
+    return this.http.request('GET', `${P(pid)}/zoos/${enc(shareId)}`, { timeoutMs: LARGE_TIMEOUT_MS });
+  }
+  putMatchZoo(matchId: string, body: MatchZooBody): Promise<MatchZooPutResponse> {
+    return this.http.request('PUT', `${M(matchId)}/zoo`, { body, timeoutMs: LARGE_TIMEOUT_MS });
+  }
+  getMatchZoo(matchId: string, profileId: string): Promise<VisitZooResponse> {
+    return this.http.request('GET', `${M(matchId)}/zoo`, { query: { profileId }, timeoutMs: LARGE_TIMEOUT_MS });
   }
 
   profiles(): Promise<ProfilesResponse> {

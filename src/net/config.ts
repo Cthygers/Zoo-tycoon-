@@ -10,3 +10,10 @@ export const FAKE_GOOGLE_URL: string = (import.meta.env.VITE_FAKE_GOOGLE_URL ?? 
 /** The versus test length (4 min) is offered (dev only, the server must allow it too). */
 export const VERSUS_TEST: boolean = import.meta.env.VITE_VERSUS_TEST === '1';
 export const cloudEnabled: boolean = API_BASE !== '';
+/**
+ * Device sign-in: with no Google sign-in on this build (or phone), "Play online" makes an account from a
+ * random secret this install keeps (server ALLOW_DEVICE_SIGNIN=1). Google stays preferred when available.
+ */
+export const DEVICE_SIGNIN: boolean = import.meta.env.VITE_DEVICE_SIGNIN === '1';
+/** This build signs in without Google only (device sign-in on, no Google client id): plain words in the UI. */
+export const DEVICE_ONLY: boolean = DEVICE_SIGNIN && WEB_CLIENT_ID === '';
